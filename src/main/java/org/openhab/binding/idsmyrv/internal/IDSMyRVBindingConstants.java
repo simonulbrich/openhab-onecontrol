@@ -35,6 +35,14 @@ public class IDSMyRVBindingConstants {
 
     // Thing Configuration Properties
     public static final String CONFIG_DEVICE_ADDRESS = "address";
+    public static final String CONFIG_MAC = "mac";
+    public static final String CONFIG_DEVICE_TYPE_BYTE = "deviceType";
+    public static final String CONFIG_DEVICE_INSTANCE = "deviceInstance";
+    public static final String CONFIG_LOGICAL_ID = "logicalId";
+
+    // Thing Properties (discovery / runtime)
+    public static final String PROPERTY_MAC = "mac";
+    public static final String PROPERTY_LOGICAL_ID = "logicalId";
 
     // Common Channel IDs (shared across device types)
     public static final String CHANNEL_LOCKOUT_STATUS = "lockout_status";

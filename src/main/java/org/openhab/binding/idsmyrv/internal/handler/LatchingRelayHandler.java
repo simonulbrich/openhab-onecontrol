@@ -80,7 +80,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
     @Override
     public Address getDeviceAddress() {
         DeviceConfiguration cfg = config;
-        return new Address(cfg != null ? cfg.address : 0);
+        return cfg != null ? resolveDeviceAddress(cfg) : new Address(0);
     }
 
     /**
@@ -164,7 +164,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
             return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         Bridge bridge = getBridge();
         if (bridge == null) {
             throw new Exception("Bridge not available");
@@ -244,7 +244,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
         SessionManager sm = sessionManager;
         if (sm != null && message.getMessageType() == MessageType.RESPONSE) {
             // Only forward RESPONSEs from our target device
-            if (message.getSourceAddress().getValue() == cfg.address) {
+            if (isMessageForDevice(message.getSourceAddress(), cfg)) {
                 Bridge bridge = getBridge();
                 if (bridge != null) {
                     ThingHandler handler = bridge.getHandler();
@@ -261,7 +261,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
 
         // Check if this is a status update from our device
         if (message.getMessageType() == MessageType.DEVICE_STATUS
-                && message.getSourceAddress().getValue() == cfg.address) {
+                && isMessageForDevice(message.getSourceAddress(), cfg)) {
             if (waitingForStatus) {
                 // Command completed, cancel timeout
                 ScheduledFuture<?> task = commandTimeoutTask;

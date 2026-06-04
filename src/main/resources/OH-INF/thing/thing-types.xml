@@ -79,7 +79,23 @@
 		<config-description>
 			<parameter name="address" type="integer" required="true">
 				<label>Device Address</label>
-				<description>CAN bus address of the light device (1-255)</description>
+				<description>Last-known CAN bus address (1-255). Updated automatically when logical identity is set.</description>
+			</parameter>
+			<parameter name="mac" type="text" required="false">
+				<label>Product MAC</label>
+				<description>Stable product MAC (12 hex digits). Set by discovery.</description>
+			</parameter>
+			<parameter name="deviceType" type="integer" required="false">
+				<label>Device Type</label>
+				<description>IDS device type byte from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="deviceInstance" type="integer" required="false">
+				<label>Device Instance</label>
+				<description>Device instance from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="logicalId" type="text" required="false">
+				<label>Logical Device ID</label>
+				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -110,7 +126,23 @@
 		<config-description>
 			<parameter name="address" type="integer" required="true">
 				<label>Device Address</label>
-				<description>CAN bus address of the RGB light device (1-255)</description>
+				<description>Last-known CAN bus address (1-255). Updated automatically when logical identity is set.</description>
+			</parameter>
+			<parameter name="mac" type="text" required="false">
+				<label>Product MAC</label>
+				<description>Stable product MAC (12 hex digits). Set by discovery.</description>
+			</parameter>
+			<parameter name="deviceType" type="integer" required="false">
+				<label>Device Type</label>
+				<description>IDS device type byte from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="deviceInstance" type="integer" required="false">
+				<label>Device Instance</label>
+				<description>Device instance from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="logicalId" type="text" required="false">
+				<label>Logical Device ID</label>
+				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -137,7 +169,23 @@
 		<config-description>
 			<parameter name="address" type="integer" required="true">
 				<label>Device Address</label>
-				<description>CAN bus address of the tank sensor device (1-255)</description>
+				<description>Last-known CAN bus address (1-255). Updated automatically when logical identity is set.</description>
+			</parameter>
+			<parameter name="mac" type="text" required="false">
+				<label>Product MAC</label>
+				<description>Stable product MAC (12 hex digits). Set by discovery.</description>
+			</parameter>
+			<parameter name="deviceType" type="integer" required="false">
+				<label>Device Type</label>
+				<description>IDS device type byte from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="deviceInstance" type="integer" required="false">
+				<label>Device Instance</label>
+				<description>Device instance from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="logicalId" type="text" required="false">
+				<label>Logical Device ID</label>
+				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -169,7 +217,23 @@
 		<config-description>
 			<parameter name="address" type="integer" required="true">
 				<label>Device Address</label>
-				<description>CAN bus address of the relay device (1-255)</description>
+				<description>Last-known CAN bus address (1-255). Updated automatically when logical identity is set.</description>
+			</parameter>
+			<parameter name="mac" type="text" required="false">
+				<label>Product MAC</label>
+				<description>Stable product MAC (12 hex digits). Set by discovery.</description>
+			</parameter>
+			<parameter name="deviceType" type="integer" required="false">
+				<label>Device Type</label>
+				<description>IDS device type byte from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="deviceInstance" type="integer" required="false">
+				<label>Device Instance</label>
+				<description>Device instance from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="logicalId" type="text" required="false">
+				<label>Logical Device ID</label>
+				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -201,7 +265,23 @@
 		<config-description>
 			<parameter name="address" type="integer" required="true">
 				<label>Device Address</label>
-				<description>CAN bus address of the H-Bridge device (1-255)</description>
+				<description>Last-known CAN bus address (1-255). Updated automatically when logical identity is set.</description>
+			</parameter>
+			<parameter name="mac" type="text" required="false">
+				<label>Product MAC</label>
+				<description>Stable product MAC (12 hex digits). Set by discovery.</description>
+			</parameter>
+			<parameter name="deviceType" type="integer" required="false">
+				<label>Device Type</label>
+				<description>IDS device type byte from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="deviceInstance" type="integer" required="false">
+				<label>Device Instance</label>
+				<description>Device instance from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="logicalId" type="text" required="false">
+				<label>Logical Device ID</label>
+				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -380,7 +460,23 @@
 		<config-description>
 			<parameter name="address" type="integer" required="true">
 				<label>Device Address</label>
-				<description>CAN bus address of the HVAC device (1-255)</description>
+				<description>Last-known CAN bus address (1-255). Updated automatically when logical identity is set.</description>
+			</parameter>
+			<parameter name="mac" type="text" required="false">
+				<label>Product MAC</label>
+				<description>Stable product MAC (12 hex digits). Set by discovery.</description>
+			</parameter>
+			<parameter name="deviceType" type="integer" required="false">
+				<label>Device Type</label>
+				<description>IDS device type byte from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="deviceInstance" type="integer" required="false">
+				<label>Device Instance</label>
+				<description>Device instance from DEVICE_ID message.</description>
+			</parameter>
+			<parameter name="logicalId" type="text" required="false">
+				<label>Logical Device ID</label>
+				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
 		</config-description>
 	</thing-type>

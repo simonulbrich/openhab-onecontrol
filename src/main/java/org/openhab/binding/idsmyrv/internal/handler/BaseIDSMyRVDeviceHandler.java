@@ -6,6 +6,8 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.idsmyrv.internal.can.Address;
+import org.openhab.binding.idsmyrv.internal.config.DeviceConfiguration;
+import org.openhab.binding.idsmyrv.internal.device.LogicalDeviceId;
 import org.openhab.binding.idsmyrv.internal.idscan.SessionManager;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Thing;
@@ -187,6 +189,35 @@ public abstract class BaseIDSMyRVDeviceHandler extends BaseThingHandler implemen
         } else {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE, "Bridge is not online");
         }
+    }
+
+    /**
+     * Resolve the current CAN address for a device configuration.
+     * Uses the bridge registry when logical identity is configured; falls back to static address.
+     */
+    protected Address resolveDeviceAddress(DeviceConfiguration cfg) {
+        LogicalDeviceId logicalId = cfg.toLogicalDeviceId();
+        if (logicalId == null) {
+            logicalId = LogicalDeviceId.parseThingIdSegment(getThing().getUID().getId());
+        }
+        if (logicalId != null) {
+            IDSMyRVBridgeHandler bridge = getBridgeHandler();
+            if (bridge != null) {
+                Address resolved = bridge.resolveAddress(logicalId);
+                if (resolved != null) {
+                    return resolved;
+                }
+            }
+        }
+        return new Address(cfg.address);
+    }
+
+    /**
+     * Returns true if the message source matches this device's resolved or configured address.
+     */
+    protected boolean isMessageForDevice(Address sourceAddress, DeviceConfiguration cfg) {
+        Address deviceAddress = resolveDeviceAddress(cfg);
+        return sourceAddress.equals(deviceAddress);
     }
 
     @Override

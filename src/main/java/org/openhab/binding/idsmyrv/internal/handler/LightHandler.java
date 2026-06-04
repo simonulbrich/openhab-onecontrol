@@ -85,7 +85,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
     @Override
     public Address getDeviceAddress() {
         LightConfiguration cfg = config;
-        return new Address(cfg != null ? cfg.address : 0);
+        return cfg != null ? resolveDeviceAddress(cfg) : new Address(0);
     }
 
     @Override
@@ -137,7 +137,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
             return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -202,7 +202,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
                 return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -241,7 +241,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
             return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -297,7 +297,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
             return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -353,7 +353,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
             return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -403,7 +403,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
             return;
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -467,7 +467,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
         SessionManager sm = sessionManager;
         if (sm != null && message.getMessageType() == MessageType.RESPONSE) {
             // Only forward RESPONSEs from our target device
-            if (message.getSourceAddress().getValue() == cfg.address) {
+            if (isMessageForDevice(message.getSourceAddress(), cfg)) {
                 IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
                 if (bridgeHandler != null && message.getTargetAddress().equals(bridgeHandler.getSourceAddress())) {
                     logger.debug("🔄 Forwarding RESPONSE to SessionManager: from device {}, msgData=0x{}",
@@ -479,7 +479,7 @@ public class LightHandler extends BaseIDSMyRVDeviceHandler {
 
         // Check if this is a status update from our device
         if (message.getMessageType() == MessageType.DEVICE_STATUS
-                && message.getSourceAddress().getValue() == cfg.address) {
+                && isMessageForDevice(message.getSourceAddress(), cfg)) {
             if (waitingForStatus) {
                 // Command completed, cancel timeout
                 ScheduledFuture<?> task = commandTimeoutTask;

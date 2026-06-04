@@ -64,7 +64,7 @@ public class TankSensorHandler extends BaseIDSMyRVDeviceHandler {
     @Override
     public Address getDeviceAddress() {
         DeviceConfiguration cfg = config;
-        return new Address(cfg != null ? cfg.address : 0);
+        return cfg != null ? resolveDeviceAddress(cfg) : new Address(0);
     }
 
     @Override
@@ -86,7 +86,7 @@ public class TankSensorHandler extends BaseIDSMyRVDeviceHandler {
         }
 
         // Only process messages from our device
-        if (message.getSourceAddress().getValue() != cfg.address) {
+        if (!isMessageForDevice(message.getSourceAddress(), cfg)) {
             return;
         }
 

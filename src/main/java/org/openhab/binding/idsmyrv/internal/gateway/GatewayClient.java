@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.function.Supplier;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
@@ -47,6 +48,8 @@ public class GatewayClient implements CANConnection {
     private final ScheduledExecutorService scheduler;
     private final boolean verboseLogging;
     private final int sourceAddress;
+
+    Supplier<Socket> socketFactory = Socket::new; // package-private for testing
 
     private @Nullable Socket socket;
     private @Nullable InputStream inputStream;
@@ -101,7 +104,7 @@ public class GatewayClient implements CANConnection {
             logger.debug("Connecting to CAN gateway at {}:{}...", address, port);
         }
 
-        Socket newSocket = new Socket();
+        Socket newSocket = socketFactory.get();
         newSocket.connect(new InetSocketAddress(address, port), CONNECT_TIMEOUT_MS);
         newSocket.setKeepAlive(true); // Java 8 compatible - enables TCP keepalive
         newSocket.setTcpNoDelay(true); // Disable Nagle's algorithm for lower latency
@@ -324,7 +327,7 @@ public class GatewayClient implements CANConnection {
 
         closeSocket();
 
-        Socket newSocket = new Socket();
+        Socket newSocket = socketFactory.get();
         newSocket.connect(new InetSocketAddress(address, port), CONNECT_TIMEOUT_MS);
         newSocket.setKeepAlive(true);
         newSocket.setTcpNoDelay(true);

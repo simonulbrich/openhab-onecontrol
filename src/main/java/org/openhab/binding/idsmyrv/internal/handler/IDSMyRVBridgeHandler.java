@@ -8,6 +8,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.idsmyrv.internal.can.Address;
 import org.openhab.binding.idsmyrv.internal.can.CANMessage;
 import org.openhab.binding.idsmyrv.internal.config.BridgeConfiguration;
+import org.openhab.binding.idsmyrv.internal.device.DeviceAddressRegistry;
+import org.openhab.binding.idsmyrv.internal.device.LogicalDeviceId;
 import org.openhab.binding.idsmyrv.internal.discovery.IDSMyRVDeviceDiscoveryService;
 import org.openhab.binding.idsmyrv.internal.gateway.CANConnection;
 import org.openhab.binding.idsmyrv.internal.gateway.GatewayClient;
@@ -41,6 +43,7 @@ public class IDSMyRVBridgeHandler extends BaseBridgeHandler {
     private @Nullable ScheduledFuture<?> reconnectTask;
     private @Nullable IDSMyRVDeviceDiscoveryService deviceDiscoveryService;
     private final InMotionLockoutState lockoutState = new InMotionLockoutState();
+    private final DeviceAddressRegistry deviceAddressRegistry = new DeviceAddressRegistry();
 
     public IDSMyRVBridgeHandler(Bridge bridge) {
         super(bridge);
@@ -256,16 +259,24 @@ public class IDSMyRVBridgeHandler extends BaseBridgeHandler {
                 discovery.processMessage(message);
             }
 
-            // Process NETWORK messages for in-motion lockout
-            // NETWORK messages (type 0) contain the network status byte with lockout level in bits 3-4
-            if (idsMessage.getMessageType() == MessageType.NETWORK && idsMessage.getData().length >= 1) {
-                InMotionLockoutLevel level = InMotionLockoutLevel.fromNetworkStatus(idsMessage.getData()[0]);
-                lockoutState.updateLevel(level);
-                
-                if (level != InMotionLockoutLevel.NO_LOCKOUT) {
-                    logger.debug("In-motion lockout: {} from device {}", level, 
-                            idsMessage.getSourceAddress().getValue());
+            // Process NETWORK messages for in-motion lockout and MAC tracking
+            if (idsMessage.getMessageType() == MessageType.NETWORK) {
+                deviceAddressRegistry.updateFromNetwork(idsMessage.getSourceAddress(), MessageType.NETWORK,
+                        idsMessage.getData());
+                if (idsMessage.getData().length >= 1) {
+                    InMotionLockoutLevel level = InMotionLockoutLevel.fromNetworkStatus(idsMessage.getData()[0]);
+                    lockoutState.updateLevel(level);
+
+                    if (level != InMotionLockoutLevel.NO_LOCKOUT) {
+                        logger.debug("In-motion lockout: {} from device {}", level,
+                                idsMessage.getSourceAddress().getValue());
+                    }
                 }
+            } else if (idsMessage.getMessageType() == MessageType.DEVICE_ID && idsMessage.getData().length >= 7) {
+                int deviceTypeValue = idsMessage.getData()[3] & 0xFF;
+                int deviceInstance = (idsMessage.getData()[6] >> 4) & 0x0F;
+                deviceAddressRegistry.updateFromDeviceId(idsMessage.getSourceAddress(), deviceTypeValue,
+                        deviceInstance);
             }
 
             // Smart logging: only show messages that matter
@@ -390,6 +401,30 @@ public class IDSMyRVBridgeHandler extends BaseBridgeHandler {
      */
     public InMotionLockoutState getLockoutState() {
         return lockoutState;
+    }
+
+    /**
+     * Get the device address registry for resolving stable logical IDs to CAN addresses.
+     */
+    public DeviceAddressRegistry getDeviceAddressRegistry() {
+        return deviceAddressRegistry;
+    }
+
+    /**
+     * Resolve the current CAN address for a stable logical device ID.
+     *
+     * @param logicalId The stable logical device identity
+     * @return The current CAN address, or null if not yet known
+     */
+    public @Nullable Address resolveAddress(LogicalDeviceId logicalId) {
+        return deviceAddressRegistry.resolveAddress(logicalId);
+    }
+
+    /**
+     * Register or update address mapping (used by discovery when publishing things).
+     */
+    public void registerDeviceAddress(LogicalDeviceId logicalId, Address address) {
+        deviceAddressRegistry.registerAddressMapping(logicalId, address);
     }
 
     /**

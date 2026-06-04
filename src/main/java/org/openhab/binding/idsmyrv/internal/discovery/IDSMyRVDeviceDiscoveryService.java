@@ -17,6 +17,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.idsmyrv.internal.IDSMyRVBindingConstants;
 import org.openhab.binding.idsmyrv.internal.can.Address;
 import org.openhab.binding.idsmyrv.internal.can.CANMessage;
+import org.openhab.binding.idsmyrv.internal.device.LogicalDeviceId;
+import org.openhab.binding.idsmyrv.internal.device.MacAddress;
 import org.openhab.binding.idsmyrv.internal.handler.IDSMyRVBridgeHandler;
 import org.openhab.binding.idsmyrv.internal.idscan.DeviceType;
 import org.openhab.binding.idsmyrv.internal.idscan.FunctionName;
@@ -78,6 +80,7 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
         FunctionName functionName; // Function name from DEVICE_ID message
         int deviceInstance; // Device instance from DEVICE_ID message
         int deviceCapabilities; // Device capabilities byte (from byte 7 of DEVICE_ID), -1 if not present
+        @Nullable MacAddress mac; // From NETWORK message
         final long firstSeen;
         long lastSeen;
         boolean published;
@@ -109,6 +112,21 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
             this.deviceInstance = deviceInstance;
             this.deviceCapabilities = deviceCapabilities;
             this.hasDeviceID = true;
+        }
+
+        void setMac(MacAddress macAddress) {
+            this.mac = macAddress;
+        }
+
+        boolean hasStableIdentity() {
+            return mac != null && hasDeviceID && deviceType != DeviceType.UNKNOWN;
+        }
+
+        @Nullable LogicalDeviceId toLogicalDeviceId() {
+            if (!hasStableIdentity() || mac == null) {
+                return null;
+            }
+            return new LogicalDeviceId(mac, deviceType.getValue(), deviceInstance);
         }
 
         /**
@@ -557,6 +575,16 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
                 logger.debug("Processing DEVICE_ID message from device {}", sourceAddr.getValue());
                 processDeviceID(sourceAddr, idsMessage.getData());
             }
+
+            if (idsMessage.getMessageType() == MessageType.NETWORK) {
+                MacAddress mac = MacAddress.fromNetworkMessage(MessageType.NETWORK, idsMessage.getData());
+                if (mac != null) {
+                    info.setMac(mac);
+                    bridge.getDeviceAddressRegistry().updateFromNetwork(sourceAddr, MessageType.NETWORK,
+                            idsMessage.getData());
+                    logger.trace("MAC {} at address {}", mac.toStableString(), sourceAddr.getValue());
+                }
+            }
         } catch (Exception e) {
             logger.debug("Error processing message for discovery: {}", e.getMessage());
         }
@@ -824,10 +852,22 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
         info.setDeviceID(deviceType, functionName, deviceInstance, deviceCapabilities);
         info.updateLastSeen();
 
+        IDSMyRVBridgeHandler bridgeForRegistry = bridgeHandler;
+        if (bridgeForRegistry != null) {
+            bridgeForRegistry.getDeviceAddressRegistry().updateFromDeviceId(address, deviceTypeValue, deviceInstance);
+        }
+
         // Only discover supported device types
         if (deviceType == DeviceType.UNKNOWN) {
             logger.debug("Device {} has unsupported device type 0x{}", address.getValue(),
                     String.format("%02X", deviceTypeValue));
+            return;
+        }
+
+        // Require MAC + DEVICE_ID before publishing (stable logical identity)
+        if (!info.hasStableIdentity()) {
+            logger.debug("Device {} identified but waiting for MAC (NETWORK) before discovery publish",
+                    address.getValue());
             return;
         }
 
@@ -849,8 +889,11 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
                     ThingUID bridgeUID = bridge.getThing().getUID();
                     ThingTypeUID thingTypeUID = getThingTypeUID(deviceType);
                     if (thingTypeUID != null) {
-                        ThingUID thingUID = new ThingUID(thingTypeUID, bridgeUID,
-                                String.format("device_%d", address.getValue()));
+                        LogicalDeviceId logicalId = info.toLogicalDeviceId();
+                        ThingUID thingUID = logicalId != null
+                                ? new ThingUID(thingTypeUID, bridgeUID, logicalId.toThingIdSegment())
+                                : new ThingUID(thingTypeUID, bridgeUID,
+                                        String.format("device_%d", address.getValue()));
                         org.openhab.core.thing.Thing existingThing = registry.get(thingUID);
                         info.lastRegistryCheck = now; // Update check time
                         if (existingThing == null) {
@@ -934,8 +977,15 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
             return;
         }
 
-        // Create thing UID
-        ThingUID thingUID = new ThingUID(thingTypeUID, bridgeUID, String.format("device_%d", address.getValue()));
+        LogicalDeviceId logicalId = info.toLogicalDeviceId();
+        if (logicalId == null) {
+            logger.warn("Cannot publish discovery for device {}: stable identity not available", address.getValue());
+            return;
+        }
+        bridge.registerDeviceAddress(logicalId, address);
+
+        // Create stable thing UID (MAC + device type + instance, matching OneControl)
+        ThingUID thingUID = new ThingUID(thingTypeUID, bridgeUID, logicalId.toThingIdSegment());
 
         // Single registry check: verify the thing doesn't exist before publishing
         // This prevents rediscovering devices that have already been added
@@ -987,6 +1037,15 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
                     Integer.valueOf(info.deviceCapabilities));
         }
 
+        // Stable logical identity properties
+        properties.put(IDSMyRVBindingConstants.CONFIG_MAC, logicalId.getMac().toStableString());
+        properties.put(IDSMyRVBindingConstants.CONFIG_DEVICE_TYPE_BYTE, Integer.valueOf(logicalId.getDeviceType()));
+        properties.put(IDSMyRVBindingConstants.CONFIG_DEVICE_INSTANCE,
+                Integer.valueOf(logicalId.getDeviceInstance()));
+        properties.put(IDSMyRVBindingConstants.CONFIG_LOGICAL_ID, logicalId.toLogicalIdString());
+        properties.put(IDSMyRVBindingConstants.PROPERTY_MAC, logicalId.getMac().toStableString());
+        properties.put(IDSMyRVBindingConstants.PROPERTY_LOGICAL_ID, logicalId.toLogicalIdString());
+
         // Use function name if available and not UNKNOWN, otherwise fall back to device type
         String label;
         if (functionName != null && functionName != FunctionName.UNKNOWN
@@ -999,7 +1058,7 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
 
         DiscoveryResult discoveryResult = DiscoveryResultBuilder.create(thingUID).withThingType(thingTypeUID)
                 .withBridge(bridgeUID).withProperties(properties).withLabel(label)
-                .withRepresentationProperty(IDSMyRVBindingConstants.CONFIG_DEVICE_ADDRESS).build();
+                .withRepresentationProperty(IDSMyRVBindingConstants.CONFIG_LOGICAL_ID).build();
 
         try {
             logger.debug("Calling thingDiscovered() for device {} (thingUID: {})", address.getValue(), thingUID);

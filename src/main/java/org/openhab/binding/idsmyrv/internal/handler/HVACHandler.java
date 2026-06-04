@@ -87,7 +87,7 @@ public class HVACHandler extends BaseIDSMyRVDeviceHandler {
     @Override
     public Address getDeviceAddress() {
         DeviceConfiguration cfg = config;
-        return new Address(cfg != null ? cfg.address : 0);
+        return cfg != null ? resolveDeviceAddress(cfg) : new Address(0);
     }
 
     @Override
@@ -293,7 +293,7 @@ public class HVACHandler extends BaseIDSMyRVDeviceHandler {
             throw new Exception("Configuration not available");
         }
 
-        Address targetAddress = new Address(cfg.address);
+        Address targetAddress = resolveDeviceAddress(cfg);
         IDSMyRVBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
             throw new Exception("Bridge handler not available");
@@ -345,7 +345,7 @@ public class HVACHandler extends BaseIDSMyRVDeviceHandler {
         int sourceAddr = message.getSourceAddress().getValue();
 
         // Only process messages from our device
-        if (sourceAddr != cfg.address) {
+        if (!isMessageForDevice(new Address(sourceAddr), cfg)) {
             return;
         }
 

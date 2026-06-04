@@ -15,6 +15,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -22,8 +23,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.openhab.binding.idsmyrv.internal.can.CANMessage;
 import org.openhab.binding.idsmyrv.internal.can.CANID;
 import org.openhab.binding.idsmyrv.internal.protocol.COBSEncoder;
@@ -45,33 +47,22 @@ import org.openhab.binding.idsmyrv.internal.protocol.COBSEncoder;
  * @author Simon Ulbrich - Initial contribution
  */
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class GatewayClientTest {
 
     // Helper method to create a properly configured socket mock
     private void configureSocketMock(Socket mock, InputStream inputStream, ByteArrayOutputStream outputStream) {
         try {
-            // Configure connect() to do nothing (no exception)
-            // This is critical - if connect() throws, the connection won't be established
             doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-
-            // Configure streams
             when(mock.getInputStream()).thenReturn(inputStream);
             when(mock.getOutputStream()).thenReturn(outputStream);
-
-            // Configure connection state - these are checked by isConnected()
             when(mock.isConnected()).thenReturn(true);
             when(mock.isClosed()).thenReturn(false);
-
-            // Configure socket options
             doNothing().when(mock).setKeepAlive(anyBoolean());
             doNothing().when(mock).setTcpNoDelay(anyBoolean());
             doNothing().when(mock).setSoTimeout(anyInt());
-
-            // Configure close() for cleanup
             doNothing().when(mock).close();
         } catch (IOException e) {
-            // SocketException extends IOException, so catch IOException covers both
-            // Should not happen in test - if it does, the mock configuration failed
             throw new RuntimeException("Failed to configure socket mock", e);
         }
     }
@@ -94,6 +85,8 @@ class GatewayClientTest {
 
     @Mock
     private GatewayClient.MessageHandler messageHandler;
+    private Socket mockSocket;
+    private AtomicInteger socketCreationCount;
 
     private ScheduledExecutorService scheduler;
     private GatewayClient client;
@@ -103,7 +96,10 @@ class GatewayClientTest {
     @BeforeEach
     void setUp() {
         scheduler = Executors.newScheduledThreadPool(2);
+        mockSocket = mock(Socket.class);
+        socketCreationCount = new AtomicInteger(0);
         client = new GatewayClient("127.0.0.1", 6969, messageHandler, scheduler, false, 1);
+        client.socketFactory = () -> { socketCreationCount.incrementAndGet(); return mockSocket; };
 
         // Ensure client is in clean state - no running threads or connections
         // This prevents early return in connect() due to running=true or readerThread != null
@@ -157,75 +153,38 @@ class GatewayClientTest {
     }
 
     @Test
-    void testMockedConstructionWorks() throws Exception {
-        // First, verify that MockedConstruction works with Socket at all
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-        })) {
+    void testSocketFactoryReturnsConfiguredMock() throws Exception {
+        // Verify that our socketFactory returns mockSocket and increments the counter
+        doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
 
-            Socket socket = new Socket();
-            socket.connect(new InetSocketAddress("127.0.0.1", 12345), 1000);
+        Socket socket = client.socketFactory.get();
+        socket.connect(new InetSocketAddress("127.0.0.1", 12345), 1000);
 
-            assertEquals(1, socketMock.constructed().size());
-            verify(socketMock.constructed().get(0)).connect(any(InetSocketAddress.class), anyInt());
-        }
+        assertEquals(1, socketCreationCount.get());
+        assertSame(mockSocket, socket);
+        verify(mockSocket).connect(any(InetSocketAddress.class), anyInt());
     }
 
     @Test
-    void testMockedSocketConnectDoesNotThrow() throws Exception {
-        // Test that our mock configuration actually prevents connect() from throwing
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-        })) {
+    void testMockSocketConnectDoesNotThrow() throws Exception {
+        // Verify that a properly stubbed mockSocket does not throw on connect()
+        doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
 
-            Socket socket = new Socket();
-            // This should NOT throw because we stubbed connect() to do nothing
-            assertDoesNotThrow(() -> {
-                socket.connect(new InetSocketAddress("127.0.0.1", 12345), 1000);
-            });
-        }
+        Socket socket = client.socketFactory.get();
+        assertDoesNotThrow(() -> socket.connect(new InetSocketAddress("127.0.0.1", 12345), 1000));
     }
 
     @Test
-    void testMockedSocketInSynchronizedMethod() throws Exception {
-        // Test if MockedConstruction works when Socket is used in a synchronized method
-        // This mimics what GatewayClient.connect() does
-        class TestClient {
-            private Socket socket;
-            private boolean connected = false;
+    void testSocketFactoryUsedInSynchronizedConnect() throws Exception {
+        // Verify that socketFactory is used when GatewayClient.connect() (a synchronized method) runs
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
-            public synchronized void connect() throws IOException {
-                Socket newSocket = new Socket();
-                newSocket.connect(new InetSocketAddress("127.0.0.1", 6969), 1000);
-                this.socket = newSocket;
-                this.connected = true;
-            }
+        client.connect();
+        waitForConnection(5000);
 
-            public boolean isConnected() {
-                return connected && socket != null;
-            }
-        }
-
-        ByteArrayInputStream testInputStream = new ByteArrayInputStream(new byte[0]);
-        ByteArrayOutputStream testOutputStream = new ByteArrayOutputStream();
-
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-            when(mock.getInputStream()).thenReturn(testInputStream);
-            when(mock.getOutputStream()).thenReturn(testOutputStream);
-            when(mock.isConnected()).thenReturn(true);
-            when(mock.isClosed()).thenReturn(false);
-            doNothing().when(mock).setKeepAlive(anyBoolean());
-            doNothing().when(mock).setTcpNoDelay(anyBoolean());
-            doNothing().when(mock).setSoTimeout(anyInt());
-        })) {
-
-            TestClient testClient = new TestClient();
-            testClient.connect();
-
-            assertTrue(testClient.isConnected(), "TestClient should be connected");
-            assertEquals(1, socketMock.constructed().size());
-        }
+        assertTrue(client.isConnected(), "Client should be connected using factory socket");
+        assertEquals(1, socketCreationCount.get());
+        client.close();
     }
 
     /**
@@ -290,17 +249,15 @@ class GatewayClientTest {
         mockOutputStream = new ByteArrayOutputStream();
 
         // Use the EXACT same mock configuration that works in testMockedSocketInSynchronizedMethod
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            // Use the exact same configuration that works in the synchronized test
-            doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-            when(mock.getInputStream()).thenReturn(mockInputStream);
-            when(mock.getOutputStream()).thenReturn(mockOutputStream);
-            when(mock.isConnected()).thenReturn(true);
-            when(mock.isClosed()).thenReturn(false);
-            doNothing().when(mock).setKeepAlive(anyBoolean());
-            doNothing().when(mock).setTcpNoDelay(anyBoolean());
-            doNothing().when(mock).setSoTimeout(anyInt());
-        })) {
+            doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+            when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+            when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+            when(mockSocket.isConnected()).thenReturn(true);
+            when(mockSocket.isClosed()).thenReturn(false);
+            doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+            doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+            doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             // Verify client is in initial state before connect()
             // connect() has an early return if running || readerThread != null
@@ -342,14 +299,14 @@ class GatewayClientTest {
             }
 
             // Verify socket was created (if connect() didn't return early)
-            int socketCount = socketMock.constructed().size();
+            int socketCount = socketCreationCount.get();
             if (socketCount == 0) {
                 fail("Socket was not created - connect() may have returned early due to running=true or readerThread != null");
             }
             assertEquals(1, socketCount, "Socket should be created");
 
             // Get the created socket for verification
-            Socket createdSocket = socketMock.constructed().get(0);
+            Socket createdSocket = mockSocket;
 
             // Verify connect() was called on the socket (this proves the mock was used)
             verify(createdSocket).connect(any(InetSocketAddress.class), anyInt());
@@ -395,7 +352,6 @@ class GatewayClientTest {
                     "isConnected() should return true. " + "connected field: " + connectedValue + ", running: "
                             + runningValue + ", socket: " + (socketValue != null) + ", socket.isConnected(): "
                             + createdSocket.isConnected() + ", socket.isClosed(): " + createdSocket.isClosed());
-        }
     }
 
     @Test
@@ -403,20 +359,15 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             waitForConnection(5000);
@@ -426,27 +377,20 @@ class GatewayClientTest {
             Thread.sleep(200);
 
             // Should still only have one socket
-            assertEquals(1, socketMock.constructed().size());
-        }
+            assertEquals(1, socketCreationCount.get());
     }
 
     @Test
-    void testConnectFailure() {
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                doThrow(new IOException("Connection refused")).when(mock).connect(any(InetSocketAddress.class),
-                        anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+    void testConnectFailure() throws Exception {
+        doThrow(new IOException("Connection refused")).when(mockSocket).connect(any(InetSocketAddress.class),
+                anyInt());
+
 
             assertThrows(IOException.class, () -> {
                 client.connect();
             });
 
             assertFalse(client.isConnected());
-        }
     }
 
     @Test
@@ -454,21 +398,15 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                // Configure connect() first to avoid exceptions
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (IOException e) {
-                // Should not happen
-            }
-        })) {
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
 
@@ -492,7 +430,6 @@ class GatewayClientTest {
 
             // Verify it's valid COBS encoding (starts with 0x00 delimiter)
             assertEquals(0x00, written[0] & 0xFF, "COBS encoded message should start with 0x00 delimiter");
-        }
     }
 
     @Test
@@ -500,8 +437,7 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             Thread.sleep(50);
@@ -520,7 +456,6 @@ class GatewayClientTest {
             // Verify the encoded data matches
             byte[] written = mockOutputStream.toByteArray();
             assertArrayEquals(expectedEncoded, written);
-        }
     }
 
     @Test
@@ -533,20 +468,15 @@ class GatewayClientTest {
             }
         };
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(failingOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(failingOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             waitForConnection(5000);
@@ -559,7 +489,6 @@ class GatewayClientTest {
             assertThrows(IOException.class, () -> {
                 client.sendMessage(msg);
             });
-        }
     }
 
     @Test
@@ -574,20 +503,15 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(encoded);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
 
@@ -596,7 +520,6 @@ class GatewayClientTest {
 
             // Verify message handler was called
             verify(messageHandler, timeout(1000)).handleMessage(any(CANMessage.class));
-        }
     }
 
     @Test
@@ -617,27 +540,21 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(combined);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             Thread.sleep(600);
 
             // Verify message handler was called twice
             verify(messageHandler, timeout(1000).times(2)).handleMessage(any(CANMessage.class));
-        }
     }
 
     @Test
@@ -649,27 +566,21 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(emptyMessage);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             Thread.sleep(300);
 
             // Message handler should NOT be called for empty messages
             verify(messageHandler, timeout(500).times(0)).handleMessage(any());
-        }
     }
 
     @Test
@@ -683,20 +594,15 @@ class GatewayClientTest {
         };
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             waitForConnection(5000);
@@ -710,7 +616,6 @@ class GatewayClientTest {
 
             // Connection should still be active after timeout
             assertTrue(client.isConnected());
-        }
     }
 
     @Test
@@ -724,21 +629,16 @@ class GatewayClientTest {
         };
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-                doNothing().when(mock).close();
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+                doNothing().when(mockSocket).close();
+
 
             client.connect();
             waitForConnection(5000);
@@ -749,7 +649,6 @@ class GatewayClientTest {
 
             // Connection may be temporarily false, but reader thread should attempt reconnect
             // This is a complex scenario - just verify it doesn't crash
-        }
     }
 
     @Test
@@ -757,21 +656,16 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-                doNothing().when(mock).close();
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+                doNothing().when(mockSocket).close();
+
 
             client.connect();
             waitForConnection(5000);
@@ -782,11 +676,10 @@ class GatewayClientTest {
             Thread.sleep(500); // Wait for close to complete
 
             // Verify socket close was called
-            verify(socketMock.constructed().get(0), atLeastOnce()).close();
+            verify(mockSocket, atLeastOnce()).close();
 
             // Connection should be closed
             assertFalse(client.isConnected());
-        }
     }
 
     @Test
@@ -802,20 +695,15 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(true); // Socket is closed
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(true); // Socket is closed
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             waitForConnection(5000);
@@ -824,47 +712,44 @@ class GatewayClientTest {
             // The isConnected() method checks: connected && s != null && s.isConnected() && !s.isClosed()
             // Since isClosed() returns true, isConnected() should return false
             assertFalse(client.isConnected(), "Should return false when socket is closed");
-        }
     }
 
     @Test
     void testVerboseLogging() throws Exception {
         // Create client with verbose logging enabled
         GatewayClient verboseClient = new GatewayClient("127.0.0.1", 6969, messageHandler, scheduler, true, 1);
+        verboseClient.socketFactory = () -> { socketCreationCount.incrementAndGet(); return mockSocket; };
 
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
-            verboseClient.connect();
-            Thread.sleep(50);
+        verboseClient.connect();
+        Thread.sleep(50);
 
-            assertTrue(verboseClient.isConnected());
+        assertTrue(verboseClient.isConnected());
 
-            verboseClient.close();
-        }
+        verboseClient.close();
     }
 
     @Test
     void testSourceAddress() throws Exception {
         // Test with different source address
         GatewayClient clientWithSource = new GatewayClient("127.0.0.1", 6969, messageHandler, scheduler, false, 5);
+        clientWithSource.socketFactory = () -> { socketCreationCount.incrementAndGet(); return mockSocket; };
 
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
-            clientWithSource.connect();
-            Thread.sleep(50);
+        clientWithSource.connect();
+        Thread.sleep(50);
 
-            assertTrue(clientWithSource.isConnected());
+        assertTrue(clientWithSource.isConnected());
 
-            clientWithSource.close();
-        }
+        clientWithSource.close();
     }
 
     @Test
@@ -875,20 +760,15 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(invalidData);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             Thread.sleep(500);
@@ -896,7 +776,6 @@ class GatewayClientTest {
             // Invalid messages should be handled gracefully (logged but not crash)
             // Message handler should not be called
             verify(messageHandler, timeout(500).times(0)).handleMessage(any());
-        }
     }
 
     @Test
@@ -910,21 +789,16 @@ class GatewayClientTest {
         };
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            try {
-                when(mock.getInputStream()).thenReturn(mockInputStream);
-                when(mock.getOutputStream()).thenReturn(mockOutputStream);
-                when(mock.isConnected()).thenReturn(true);
-                when(mock.isClosed()).thenReturn(false);
-                doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-                doNothing().when(mock).setKeepAlive(anyBoolean());
-                doNothing().when(mock).setTcpNoDelay(anyBoolean());
-                doNothing().when(mock).setSoTimeout(anyInt());
-                doNothing().when(mock).close();
-            } catch (SocketException e) {
-                // Should not happen
-            }
-        })) {
+                when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+                when(mockSocket.getOutputStream()).thenReturn(mockOutputStream);
+                when(mockSocket.isConnected()).thenReturn(true);
+                when(mockSocket.isClosed()).thenReturn(false);
+                doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+                doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+                doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+                doNothing().when(mockSocket).setSoTimeout(anyInt());
+                doNothing().when(mockSocket).close();
+
 
             client.connect();
             waitForConnection(5000);
@@ -935,7 +809,6 @@ class GatewayClientTest {
 
             // Connection may be temporarily false, but reader thread should attempt reconnect
             // This is a complex scenario - just verify it doesn't crash
-        }
     }
 
     // ==================== Keepalive Tests ====================
@@ -945,8 +818,7 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -960,7 +832,6 @@ class GatewayClientTest {
 
             // Verify it's a COBS-encoded message (starts with length byte, ends with 0x00)
             assertTrue(output.length >= 2, "Keepalive message should be at least 2 bytes");
-        }
     }
 
     @Test
@@ -968,8 +839,7 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -988,7 +858,6 @@ class GatewayClientTest {
 
             // Output should not increase after close (keepalive stopped)
             assertEquals(outputBefore, outputAfter, "Keepalive should stop after close - output should not increase");
-        }
     }
 
     @Test
@@ -1023,16 +892,15 @@ class GatewayClientTest {
             }
         };
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-            when(mock.getInputStream()).thenReturn(mockInputStream);
-            when(mock.getOutputStream()).thenReturn(failingOutputStream);
-            when(mock.isConnected()).thenReturn(true);
-            when(mock.isClosed()).thenReturn(false);
-            doNothing().when(mock).setKeepAlive(anyBoolean());
-            doNothing().when(mock).setTcpNoDelay(anyBoolean());
-            doNothing().when(mock).setSoTimeout(anyInt());
-        })) {
+            doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+            when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+            when(mockSocket.getOutputStream()).thenReturn(failingOutputStream);
+            when(mockSocket.isConnected()).thenReturn(true);
+            when(mockSocket.isClosed()).thenReturn(false);
+            doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+            doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+            doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             waitForConnection(5000);
@@ -1046,7 +914,6 @@ class GatewayClientTest {
 
             // Verify connection was handled (may be reconnecting)
             // The key is that it doesn't crash
-        }
     }
 
     @Test
@@ -1054,15 +921,13 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             // Don't connect - keepalive should not send
             Thread.sleep(1500);
 
             // No output should be generated
             assertEquals(0, mockOutputStream.toByteArray().length, "Keepalive should not send when not connected");
-        }
     }
 
     @Test
@@ -1070,14 +935,14 @@ class GatewayClientTest {
         // Create client with invalid source address (should fall back to 1)
         GatewayClient clientWithInvalidSource = new GatewayClient("127.0.0.1", 6969, messageHandler, scheduler, false,
                 300); // Invalid: > 255
+        clientWithInvalidSource.socketFactory = () -> { socketCreationCount.incrementAndGet(); return mockSocket; };
 
         InputStream timeoutStream = createTimeoutInputStream();
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, timeoutStream, outputStream))) {
+        configureSocketMock(mockSocket, timeoutStream, outputStream);
 
-            clientWithInvalidSource.connect();
+        clientWithInvalidSource.connect();
             int attempts = 0;
             int maxAttempts = 5000 / 50;
             while (!clientWithInvalidSource.isConnected() && attempts < maxAttempts) {
@@ -1102,7 +967,6 @@ class GatewayClientTest {
                             + " (may be 0 if keepalive hasn't run yet, but should not crash)");
 
             clientWithInvalidSource.close();
-        }
     }
 
     // ==================== Reconnection Tests ====================
@@ -1135,8 +999,7 @@ class GatewayClientTest {
         mockInputStream = eofInputStream;
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -1146,9 +1009,8 @@ class GatewayClientTest {
 
             // Reader thread should attempt reconnect (may create new socket)
             // This is complex - just verify it doesn't crash and eventually tries to reconnect
-            assertTrue(socketMock.constructed().size() >= 1,
+            assertTrue(socketCreationCount.get() >= 1,
                     "Should have at least one socket (may have multiple if reconnection attempted)");
-        }
     }
 
     @Test
@@ -1179,8 +1041,7 @@ class GatewayClientTest {
         mockInputStream = failingInputStream;
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -1189,9 +1050,8 @@ class GatewayClientTest {
             Thread.sleep(2500); // RECONNECT_DELAY_MS is 2000
 
             // Reader thread should attempt reconnect
-            assertTrue(socketMock.constructed().size() >= 1,
+            assertTrue(socketCreationCount.get() >= 1,
                     "Should have at least one socket (may have multiple if reconnection attempted)");
-        }
     }
 
     // ==================== Reader Thread Error Handling Tests ====================
@@ -1205,6 +1065,7 @@ class GatewayClientTest {
 
         GatewayClient clientWithFailingHandler = new GatewayClient("127.0.0.1", 6969, failingHandler, scheduler, false,
                 1);
+        clientWithFailingHandler.socketFactory = () -> { socketCreationCount.incrementAndGet(); return mockSocket; };
 
         // Send a valid message
         byte[] validMessage = new byte[] { 0x00, 0x00, 0x00, 0x00, // CAN ID
@@ -1219,8 +1080,7 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(encoded);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             clientWithFailingHandler.connect();
             int attempts = 0;
@@ -1238,7 +1098,6 @@ class GatewayClientTest {
                     "Connection state should be valid (may be connected or disconnected)");
 
             clientWithFailingHandler.close();
-        }
     }
 
     @Test
@@ -1249,8 +1108,7 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(invalidCOBS);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -1260,7 +1118,6 @@ class GatewayClientTest {
 
             // Should not crash - invalid data should be handled gracefully
             // Connection may still be up (depends on decoder behavior)
-        }
     }
 
     @Test
@@ -1274,8 +1131,7 @@ class GatewayClientTest {
         mockInputStream = new ByteArrayInputStream(encoded);
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -1287,7 +1143,6 @@ class GatewayClientTest {
             // Note: Empty ByteArrayInputStream may cause EOF, so connection may be down
             // The important thing is that it doesn't crash
             // Connection state may vary depending on decoder behavior
-        }
     }
 
     // ==================== Disconnect Handling Tests ====================
@@ -1301,8 +1156,7 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             // Don't connect - should be disconnected
             assertFalse(client.isConnected(), "Should not be connected initially");
@@ -1311,7 +1165,6 @@ class GatewayClientTest {
             CANMessage msg = new CANMessage(CANID.standard(0x123), new byte[0]);
             assertThrows(IOException.class, () -> client.sendMessage(msg),
                     "sendMessage should throw when not connected");
-        }
     }
 
     @Test
@@ -1319,8 +1172,7 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             client.connect();
             waitForConnection(5000);
@@ -1329,7 +1181,7 @@ class GatewayClientTest {
             Thread.sleep(100);
 
             // Force disconnect by closing socket
-            Socket createdSocket = socketMock.constructed().get(0);
+            Socket createdSocket = mockSocket;
             when(createdSocket.isConnected()).thenReturn(false);
             when(createdSocket.isClosed()).thenReturn(true);
 
@@ -1351,7 +1203,6 @@ class GatewayClientTest {
             // Connection should be marked as disconnected
             // (reader thread may be attempting reconnect, but keepalive should be stopped)
             // The key is that handleDisconnect was called and keepalive was stopped
-        }
     }
 
     // ==================== Socket Error Handling Tests ====================
@@ -1361,15 +1212,10 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            configureSocketMock(mock, mockInputStream, mockOutputStream);
+            configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
             // Make close() throw IOException
-            try {
-                doThrow(new IOException("Close failed")).when(mock).close();
-            } catch (IOException e) {
-                // Should not happen
-            }
-        })) {
+                doThrow(new IOException("Close failed")).when(mockSocket).close();
+
 
             client.connect();
             waitForConnection(5000);
@@ -1380,7 +1226,6 @@ class GatewayClientTest {
 
             // Should not crash - IOException in closeSocket() is ignored
             assertFalse(client.isConnected(), "Should be disconnected after close");
-        }
     }
 
     @Test
@@ -1388,11 +1233,10 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            configureSocketMock(mock, mockInputStream, mockOutputStream);
+            configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
             // Make socket appear already closed
-            when(mock.isClosed()).thenReturn(true);
-        })) {
+            when(mockSocket.isClosed()).thenReturn(true);
+
 
             client.connect();
             waitForConnection(5000);
@@ -1403,7 +1247,6 @@ class GatewayClientTest {
 
             // Should not crash
             assertFalse(client.isConnected(), "Should be disconnected after close");
-        }
     }
 
     @Test
@@ -1414,8 +1257,7 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class,
-                (mock, context) -> configureSocketMock(mock, mockInputStream, mockOutputStream))) {
+        configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
 
             // Connect and then close
             client.connect();
@@ -1429,7 +1271,6 @@ class GatewayClientTest {
 
             // Should not crash - closeSocket() handles null socket
             assertFalse(client.isConnected(), "Should be disconnected");
-        }
     }
 
     // ==================== Edge Cases ====================
@@ -1439,11 +1280,10 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            configureSocketMock(mock, mockInputStream, mockOutputStream);
+            configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
             // Make getOutputStream return null after first call
-            when(mock.getOutputStream()).thenReturn(mockOutputStream).thenReturn(null);
-        })) {
+            when(mockSocket.getOutputStream()).thenReturn(mockOutputStream).thenReturn(null);
+
 
             client.connect();
             waitForConnection(5000);
@@ -1457,7 +1297,6 @@ class GatewayClientTest {
             CANMessage msg = new CANMessage(CANID.standard(0x123), new byte[0]);
             assertThrows(IOException.class, () -> client.sendMessage(msg),
                     "sendMessage should throw when outputStream is null");
-        }
     }
 
     @Test
@@ -1471,11 +1310,10 @@ class GatewayClientTest {
         mockInputStream = createTimeoutInputStream();
         mockOutputStream = new ByteArrayOutputStream();
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            configureSocketMock(mock, mockInputStream, mockOutputStream);
+            configureSocketMock(mockSocket, mockInputStream, mockOutputStream);
             // Make socket appear disconnected
-            when(mock.isConnected()).thenReturn(false);
-        })) {
+            when(mockSocket.isConnected()).thenReturn(false);
+
 
             client.connect();
             waitForConnection(5000);
@@ -1487,7 +1325,6 @@ class GatewayClientTest {
 
             // isConnected() should return false
             assertFalse(client.isConnected(), "Should not be connected when flag is false");
-        }
     }
 
     @Test
@@ -1522,16 +1359,15 @@ class GatewayClientTest {
             // Should not happen
         }
 
-        try (MockedConstruction<Socket> socketMock = mockConstruction(Socket.class, (mock, context) -> {
-            doNothing().when(mock).connect(any(InetSocketAddress.class), anyInt());
-            when(mock.getInputStream()).thenReturn(mockInputStream);
-            when(mock.getOutputStream()).thenReturn(mockExceptionOutputStream);
-            when(mock.isConnected()).thenReturn(true);
-            when(mock.isClosed()).thenReturn(false);
-            doNothing().when(mock).setKeepAlive(anyBoolean());
-            doNothing().when(mock).setTcpNoDelay(anyBoolean());
-            doNothing().when(mock).setSoTimeout(anyInt());
-        })) {
+            doNothing().when(mockSocket).connect(any(InetSocketAddress.class), anyInt());
+            when(mockSocket.getInputStream()).thenReturn(mockInputStream);
+            when(mockSocket.getOutputStream()).thenReturn(mockExceptionOutputStream);
+            when(mockSocket.isConnected()).thenReturn(true);
+            when(mockSocket.isClosed()).thenReturn(false);
+            doNothing().when(mockSocket).setKeepAlive(anyBoolean());
+            doNothing().when(mockSocket).setTcpNoDelay(anyBoolean());
+            doNothing().when(mockSocket).setSoTimeout(anyInt());
+
 
             client.connect();
             waitForConnection(5000);
@@ -1541,6 +1377,5 @@ class GatewayClientTest {
 
             // Should not crash - exception should be caught by keepalive task
             // Connection may still be up (depends on exception type)
-        }
     }
 }

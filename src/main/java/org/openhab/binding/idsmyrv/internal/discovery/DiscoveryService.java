@@ -48,6 +48,16 @@ public class DiscoveryService {
     private @Nullable DatagramSocket socket;
     // Note: Future<?> cannot be annotated with @Nullable due to generic wildcard
     private java.util.concurrent.Future<?> listenerTask;
+
+    /**
+     * Factory for creating the UDP socket; package-private to allow injection in tests.
+     */
+    @FunctionalInterface
+    interface DatagramSocketFactory {
+        DatagramSocket create() throws IOException;
+    }
+
+    DatagramSocketFactory socketFactory = () -> new DatagramSocket(null);
     private @Nullable ScheduledFuture<?> cleanupTask;
 
     /**
@@ -120,7 +130,7 @@ public class DiscoveryService {
 
         try {
             // Create unbound socket first (matches Go net.ListenUDP behavior)
-            DatagramSocket newSocket = new DatagramSocket(null);
+            DatagramSocket newSocket = socketFactory.create();
             // Enable SO_REUSEADDR to allow binding even if port is in TIME_WAIT state
             newSocket.setReuseAddress(true);
             // Bind to all interfaces (0.0.0.0) on the discovery port (matches Go net.IPv4zero)
@@ -147,6 +157,13 @@ public class DiscoveryService {
             logger.error("Failed to start discovery service on port {}: {}", DISCOVERY_PORT, e.getMessage());
             throw e;
         }
+    }
+
+    /**
+     * Returns true if the discovery service is currently running.
+     */
+    public boolean isRunning() {
+        return running.get();
     }
 
     /**

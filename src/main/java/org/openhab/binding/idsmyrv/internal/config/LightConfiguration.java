@@ -4,23 +4,15 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
  * Configuration for an IDS MyRV Light Thing.
+ * Extends {@link DeviceConfiguration} to inherit stable identity fields.
  *
  * @author Simon Ulbrich - Initial contribution
  */
 @NonNullByDefault
-public class LightConfiguration {
+public class LightConfiguration extends DeviceConfiguration {
 
-    /**
-     * CAN bus address of the light device (0-255)
-     */
-    public int address = 0;
-
-    /**
-     * Validate the configuration.
-     *
-     * @return true if configuration is valid
-     */
+    @Override
     public boolean isValid() {
-        return address > 0 && address < 256; // 0 is broadcast, so not valid for a device
+        return address > 0 && address < 256;
     }
 }
