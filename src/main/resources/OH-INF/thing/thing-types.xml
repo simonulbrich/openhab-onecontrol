@@ -97,6 +97,10 @@
 				<label>Logical Device ID</label>
 				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
+			<parameter name="deviceCapabilities" type="integer" required="false">
+				<label>Device Capabilities</label>
+				<description>Device capabilities byte from DEVICE_ID message. Used to determine supported features (e.g. position control).</description>
+			</parameter>
 		</config-description>
 	</thing-type>
 
@@ -144,6 +148,10 @@
 				<label>Logical Device ID</label>
 				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
+			<parameter name="deviceCapabilities" type="integer" required="false">
+				<label>Device Capabilities</label>
+				<description>Device capabilities byte from DEVICE_ID message. Used to determine supported features (e.g. position control).</description>
+			</parameter>
 		</config-description>
 	</thing-type>
 
@@ -186,6 +194,10 @@
 			<parameter name="logicalId" type="text" required="false">
 				<label>Logical Device ID</label>
 				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
+			</parameter>
+			<parameter name="deviceCapabilities" type="integer" required="false">
+				<label>Device Capabilities</label>
+				<description>Device capabilities byte from DEVICE_ID message. Used to determine supported features (e.g. position control).</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -235,6 +247,10 @@
 				<label>Logical Device ID</label>
 				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
 			</parameter>
+			<parameter name="deviceCapabilities" type="integer" required="false">
+				<label>Device Capabilities</label>
+				<description>Device capabilities byte from DEVICE_ID message. Used to determine supported features (e.g. position control).</description>
+			</parameter>
 		</config-description>
 	</thing-type>
 
@@ -282,6 +298,10 @@
 			<parameter name="logicalId" type="text" required="false">
 				<label>Logical Device ID</label>
 				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
+			</parameter>
+			<parameter name="deviceCapabilities" type="integer" required="false">
+				<label>Device Capabilities</label>
+				<description>Device capabilities byte from DEVICE_ID message. Used to determine supported features (e.g. position control).</description>
 			</parameter>
 		</config-description>
 	</thing-type>
@@ -477,6 +497,10 @@
 			<parameter name="logicalId" type="text" required="false">
 				<label>Logical Device ID</label>
 				<description>Stable identity (MAC + type + instance). Used for thing UID and address resolution after reboot.</description>
+			</parameter>
+			<parameter name="deviceCapabilities" type="integer" required="false">
+				<label>Device Capabilities</label>
+				<description>Device capabilities byte from DEVICE_ID message. Used to determine supported features (e.g. position control).</description>
 			</parameter>
 		</config-description>
 	</thing-type>

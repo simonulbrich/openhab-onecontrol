@@ -39,6 +39,7 @@ public class IDSMyRVBindingConstants {
     public static final String CONFIG_DEVICE_TYPE_BYTE = "deviceType";
     public static final String CONFIG_DEVICE_INSTANCE = "deviceInstance";
     public static final String CONFIG_LOGICAL_ID = "logicalId";
+    public static final String CONFIG_DEVICE_CAPABILITIES = "deviceCapabilities";
 
     // Thing Properties (discovery / runtime)
     public static final String PROPERTY_MAC = "mac";

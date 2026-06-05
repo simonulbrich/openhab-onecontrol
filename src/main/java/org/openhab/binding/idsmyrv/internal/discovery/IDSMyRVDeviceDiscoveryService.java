@@ -1033,7 +1033,7 @@ public class IDSMyRVDeviceDiscoveryService extends AbstractDiscoveryService impl
 
         // Device capabilities (if available)
         if (info.deviceCapabilities >= 0) {
-            properties.put(IDSMyRVBindingConstants.PROPERTY_DEVICE_CAPABILITIES,
+            properties.put(IDSMyRVBindingConstants.CONFIG_DEVICE_CAPABILITIES,
                     Integer.valueOf(info.deviceCapabilities));
         }
 

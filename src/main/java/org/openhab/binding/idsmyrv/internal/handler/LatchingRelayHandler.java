@@ -1,6 +1,7 @@
 package org.openhab.binding.idsmyrv.internal.handler;
 
 import org.openhab.binding.idsmyrv.internal.IDSMyRVBindingConstants;
+import org.openhab.binding.idsmyrv.internal.device.LogicalDeviceId;
 
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -91,21 +92,59 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
     }
 
     /**
-     * Get the device type from thing properties.
-     * Defaults to LATCHING_RELAY (Type 1) if not specified.
+     * Get the device type for this relay.
+     *
+     * Priority order:
+     * 1. config.deviceType — set from the "deviceType" config parameter (populated by discovery).
+     *    Note: "deviceType" is a config parameter name in thing-types.xml, so OpenHAB stores it
+     *    in thing configuration, NOT in thing properties.
+     * 2. Thing UID segment — for stable-identity things the UID encodes MAC+type+instance.
+     * 3. Legacy: thing properties — for hand-configured things that set deviceType as a property.
+     * 4. Default: LATCHING_RELAY (Type 1).
      */
     private DeviceType getDeviceType() {
+        // Primary: read from configuration (populated by discovery result or manual config)
+        DeviceConfiguration cfg = config;
+        if (cfg != null && cfg.deviceType > 0) {
+            DeviceType dt = DeviceType.fromValue(cfg.deviceType);
+            if (dt != null && dt != DeviceType.UNKNOWN) {
+                logger.debug("Device type from config: {} (0x{})", dt.getName(),
+                        String.format("%02X", cfg.deviceType));
+                return dt;
+            }
+        }
+
+        // Secondary: parse from Thing UID (stable-identity things encode type in the UID)
+        LogicalDeviceId lid = LogicalDeviceId.parseThingIdSegment(getThing().getUID().getId());
+        if (lid != null && lid.getDeviceType() > 0) {
+            DeviceType dt = DeviceType.fromValue(lid.getDeviceType());
+            if (dt != null && dt != DeviceType.UNKNOWN) {
+                logger.debug("Device type from Thing UID: {} (0x{})", dt.getName(),
+                        String.format("%02X", lid.getDeviceType()));
+                return dt;
+            }
+        }
+
+        // Legacy: thing properties (for things where deviceType was set as a property rather
+        // than a config parameter)
         Object deviceTypeValue = getThing().getProperties().get(IDSMyRVBindingConstants.PROPERTY_DEVICE_TYPE);
-        if (deviceTypeValue instanceof Integer) {
-            return DeviceType.fromValue((Integer) deviceTypeValue);
-        } else if (deviceTypeValue instanceof String) {
+        if (deviceTypeValue instanceof Integer intVal) {
+            DeviceType dt = DeviceType.fromValue(intVal);
+            if (dt != null) {
+                return dt;
+            }
+        } else if (deviceTypeValue instanceof String strVal) {
             try {
-                return DeviceType.fromValue(Integer.parseInt((String) deviceTypeValue));
+                DeviceType dt = DeviceType.fromValue(Integer.parseInt(strVal));
+                if (dt != null) {
+                    return dt;
+                }
             } catch (NumberFormatException e) {
                 logger.debug("Could not parse device type property: {}", deviceTypeValue);
             }
         }
-        // Default to Type 1 if not specified
+
+        logger.debug("No device type found for {}, defaulting to LATCHING_RELAY (Type 1)", getThing().getUID());
         return DeviceType.LATCHING_RELAY;
     }
 
@@ -114,24 +153,32 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
      * Position is supported if SupportsCoarsePosition (bit 1 = 0x02) or
      * SupportsFinePosition (bit 2 = 0x04) flags are set in the capabilities byte.
      *
-     * @return true if position is supported, false otherwise
+     * Reads from config.deviceCapabilities (the "deviceCapabilities" config parameter,
+     * populated by discovery).
      */
     private boolean isPositionSupported() {
-        Object capabilitiesValue = getThing().getProperties().get(IDSMyRVBindingConstants.PROPERTY_DEVICE_CAPABILITIES);
-        if (capabilitiesValue == null) {
-            return false; // Capabilities not available
+        DeviceConfiguration cfg = config;
+        int capabilities = -1;
+
+        // Primary: read from configuration
+        if (cfg != null && cfg.deviceCapabilities >= 0) {
+            capabilities = cfg.deviceCapabilities;
+        } else {
+            // Legacy: fall back to thing properties for hand-configured things
+            Object capabilitiesValue = getThing().getProperties()
+                    .get(IDSMyRVBindingConstants.PROPERTY_DEVICE_CAPABILITIES);
+            if (capabilitiesValue instanceof Integer intVal) {
+                capabilities = intVal;
+            } else if (capabilitiesValue instanceof String strVal) {
+                try {
+                    capabilities = Integer.parseInt(strVal);
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            }
         }
 
-        int capabilities;
-        if (capabilitiesValue instanceof Integer) {
-            capabilities = (Integer) capabilitiesValue;
-        } else if (capabilitiesValue instanceof String) {
-            try {
-                capabilities = Integer.parseInt((String) capabilitiesValue);
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        } else {
+        if (capabilities < 0) {
             return false;
         }
 

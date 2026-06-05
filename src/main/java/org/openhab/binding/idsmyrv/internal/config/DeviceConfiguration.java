@@ -29,6 +29,9 @@ public class DeviceConfiguration {
     /** Stable logical ID segment ({@code mac + type + instance} hex). */
     public @Nullable String logicalId = null;
 
+    /** Device capabilities byte from DEVICE_ID message (-1 = not available). */
+    public int deviceCapabilities = -1;
+
     public boolean isValid() {
         return address >= 1 && address <= 255;
     }
