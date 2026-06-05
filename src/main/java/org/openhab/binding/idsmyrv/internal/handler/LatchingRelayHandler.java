@@ -50,7 +50,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
      * status echo that arrives shortly after a command is sent.
      */
     private volatile long lastCommandSentMs = 0;
-    private static final long COMMAND_ECHO_GRACE_MS = 500;
+    private static final long COMMAND_ECHO_GRACE_MS = 2000;
 
     public LatchingRelayHandler(Thing thing) {
         super(thing);
@@ -214,11 +214,12 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
         // Update channel state immediately (don't wait for device echo)
         updateState(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH, command == OnOffType.ON ? OnOffType.ON : OnOffType.OFF);
 
-        // Record the time so that incoming status echoes are ignored during the grace period
-        lastCommandSentMs = System.currentTimeMillis();
-
         // Send command
         bridgeHandler.sendMessage(message);
+
+        // Record the time AFTER sending so the grace period starts from actual CAN transmission,
+        // not from before the updateState() pipeline delay.
+        lastCommandSentMs = System.currentTimeMillis();
         waitingForStatus = true;
 
         // Set a timeout for status update
