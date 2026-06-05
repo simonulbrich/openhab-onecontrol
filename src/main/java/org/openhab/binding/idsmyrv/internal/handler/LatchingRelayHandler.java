@@ -45,6 +45,13 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
     private boolean waitingForStatus = false;
     private int lastPosition = -1; // Track last position value for change detection
 
+    /**
+     * Timestamp of the last command sent (ms). Used to ignore the device's pre-switch
+     * status echo that arrives shortly after a command is sent.
+     */
+    private volatile long lastCommandSentMs = 0;
+    private static final long COMMAND_ECHO_GRACE_MS = 500;
+
     public LatchingRelayHandler(Thing thing) {
         super(thing);
     }
@@ -204,6 +211,12 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
             logger.info("🔌 Sending OFF command to relay {} (type: {})", cfg.address, deviceType.getName());
         }
 
+        // Update channel state immediately (don't wait for device echo)
+        updateState(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH, command == OnOffType.ON ? OnOffType.ON : OnOffType.OFF);
+
+        // Record the time so that incoming status echoes are ignored during the grace period
+        lastCommandSentMs = System.currentTimeMillis();
+
         // Send command
         bridgeHandler.sendMessage(message);
         waitingForStatus = true;
@@ -269,6 +282,16 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
                     task.cancel(false);
                 }
                 waitingForStatus = false;
+            }
+
+            // Ignore the device's pre-switch status echo that arrives shortly after a command.
+            // The device broadcasts its current (pre-switch) state before physically switching,
+            // so we suppress updates for a short grace period after each command.
+            long elapsed = System.currentTimeMillis() - lastCommandSentMs;
+            if (elapsed < COMMAND_ECHO_GRACE_MS) {
+                logger.debug("Ignoring STATUS echo from device {} ({}ms after last command — within {}ms grace period)",
+                        cfg.address, elapsed, COMMAND_ECHO_GRACE_MS);
+                return;
             }
 
             // Update state from status message
