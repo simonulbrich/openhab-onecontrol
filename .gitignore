@@ -5,6 +5,15 @@ pom.xml.releaseBackup
 release.properties
 .mvn/wrapper/maven-wrapper.jar
 
+# BND / maven-bundle-plugin output at project root
+# (generated when BND expands dependency JARs during bundle packaging)
+META-INF/
+OSGI-INF/
+org/
+com/
+net/
+tel/
+
 # Java
 *.class
 *.jar
