@@ -79,9 +79,13 @@ Bridge idsmyrv:gateway:mygateway "RV CAN Gateway" [
 
 Once the gateway is **ONLINE**, add devices.
 
-### Option A: From Discovery (Inbox)
+### Option A: From Discovery (Inbox) — Recommended
 
-The binding scans the CAN bus. Discovered devices may appear in **Settings → Things → Inbox**. Add them from there if they show up.
+The binding scans the CAN bus on startup and populates the Inbox automatically. Go to **Settings → Things → Inbox** and approve the devices you want to add.
+
+**Stable thing IDs:** Discovered things get a stable UID based on the device's hardware MAC address, type, and instance (e.g., `idsmyrv:light:mygateway:0000000C06A41309`). This means a thing will keep the same UID even if the device's CAN address changes after a power cycle. See [DEVICE_IDENTITY.md](DEVICE_IDENTITY.md) for details.
+
+When you approve a thing from the Inbox, its `address`, `mac`, `deviceType`, `deviceInstance`, and `logicalId` config parameters are all set automatically. You do not need to configure these manually.
 
 ### Option B: Add Manually
 
@@ -91,7 +95,7 @@ If you know the device address, add it manually:
 1. Click your **Gateway Thing**
 2. Click **"+"** to add a child thing
 3. Choose device type (Dimmable Light, RGB Light, Tank Sensor, etc.)
-4. Enter **Device Address** (e.g., `92`)
+4. Enter at minimum the **Device Address** (e.g., `92`)
 5. Click **CREATE**
 
 **Via text config** (add under the Bridge):
@@ -107,7 +111,9 @@ Bridge idsmyrv:gateway:mygateway "RV CAN Gateway" [
 }
 ```
 
-**Finding addresses:** Device addresses are assigned by the RV manufacturer. Check your RV manual, existing OneControl app, or enable verbose logging and watch the bus traffic when devices report in.
+**Finding addresses:** Device addresses are assigned dynamically on the CAN bus. Use the Inbox discovery (Option A above) to find them — each discovered device shows its current address, type, and function name. Alternatively, enable verbose logging and watch the bus traffic when devices report in.
+
+> **Note:** If you add things manually by address only (without `mac`/`logicalId`), things may not survive address changes after a power cycle. Use Inbox discovery to get stable identity-based things.
 
 ---
 
@@ -167,6 +173,14 @@ Use the main UI or a sitemap to toggle the switch and adjust brightness. The phy
 - Confirm the device address is correct
 - Enable verbose logging and look for session/key errors
 - See [GATEWAY_TROUBLESHOOTING.md](GATEWAY_TROUBLESHOOTING.md)
+
+### Temperature / state not updating after reboot or address change
+
+CAN bus devices may get new addresses after a power cycle. Things added from the Inbox use stable identity (MAC-based UIDs) and track address changes automatically. Things added manually by address only may stop receiving updates if the device moves to a new address. Delete the old thing and re-discover it from the Inbox to get a stable-identity thing.
+
+### Seeing `HANDLER_MISSING_ERROR` on old things
+
+This can happen when old address-based things (`device_NNN`) are deleted while still having item-channel links. OpenHAB tries to restore them but can't find a handler. Delete the stale links in **Settings → Items** and re-link items to the new stable-identity things from the Inbox.
 
 ---
 

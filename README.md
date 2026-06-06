@@ -10,6 +10,7 @@ This binding lets you integrate IDS MyRV (OneControl) RV control systems with Op
 
 - **Controls devices** – Dimmable lights, RGB lights, tank sensors, latching relays, HVAC, and more
 - **Auto-discovers devices** – Scans the CAN bus and presents discovered devices in OpenHAB
+- **Stable device identity** – Tracks each device by its hardware MAC address so things survive address changes after power cycles
 - **Two connection modes**:
   - **TCP gateway** – Connect via a CAN-to-Ethernet gateway on your network
   - **SocketCAN** – Connect directly with a USB CAN adapter on Linux
@@ -58,6 +59,7 @@ All setup, deployment, and troubleshooting guides are in the `docs/` folder.
 |----------|---------|
 | [SOCKETCAN_QUICKSTART.md](docs/guides/SOCKETCAN_QUICKSTART.md) | Use a USB CAN adapter (direct connection) |
 | [CAN_ADAPTER_SUPPORT.md](docs/guides/CAN_ADAPTER_SUPPORT.md) | TCP vs SocketCAN comparison and setup |
+| [DEVICE_IDENTITY.md](docs/guides/DEVICE_IDENTITY.md) | Stable device identity — how things survive CAN address changes |
 
 ### Troubleshooting
 
@@ -80,6 +82,7 @@ OpenHAB 5
         ├── COBS Protocol (Encoder/Decoder with CRC8)
         ├── Gateway / SocketCAN Clients
         ├── IDS-CAN Protocol (Messages, Sessions, Commands)
+        ├── Device Identity (MacAddress, LogicalDeviceId, DeviceAddressRegistry)
         └── Thing Handlers (Bridge, Lights, Sensors, etc.)
 ```
 

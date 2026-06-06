@@ -15,6 +15,15 @@ openhab-binding/
 │   ├── guides/              # User-facing setup & deployment
 │   ├── reference/           # Protocol & technical reference
 │   └── development/         # Build notes, fix logs, analysis
+├── src/main/java/.../internal/
+│   ├── can/                 # CAN layer
+│   ├── protocol/            # COBS framing
+│   ├── gateway/             # TCP & SocketCAN clients
+│   ├── idscan/              # IDS-CAN protocol
+│   ├── device/              # Stable identity: MacAddress, LogicalDeviceId, DeviceAddressRegistry
+│   ├── config/              # DeviceConfiguration, LightConfiguration
+│   ├── handler/             # Bridge + device handlers
+│   └── discovery/           # IDSMyRVDeviceDiscoveryService
 └── scripts/
     ├── README.md            # Scripts reference (env vars, usage)
     └── *.sh                 # Build, test, troubleshoot
@@ -22,7 +31,7 @@ openhab-binding/
 
 ---
 
-## 📚 Markdown Files (30 total)
+## 📚 Markdown Files (31 total)
 
 ### Primary / Keep at Root
 | File | Purpose |
@@ -35,8 +44,9 @@ openhab-binding/
 | File | Purpose |
 |------|---------|
 | `SETUP_GUIDE.md` | Build environment setup (Homebrew, Java 21, Maven) |
-| `QUICK_START.md` | Add gateway thing, first-time configuration |
+| `QUICK_START.md` | Add gateway and devices, first-time configuration |
 | `DEPLOYMENT_GUIDE.md` | Build JAR, deploy to addons, hot deploy |
+| `DEVICE_IDENTITY.md` | Stable device identity — MAC-based UIDs, address tracking, migration |
 | `SOCKETCAN_QUICKSTART.md` | SocketCAN adapter setup & config |
 | `CAN_ADAPTER_SUPPORT.md` | Dual-mode (TCP vs SocketCAN) documentation |
 | `UPDATE_SUMMARY.md` | Summary of SocketCAN feature addition |
@@ -103,3 +113,19 @@ source scripts/set-java21.sh          # Must be sourced; sets JAVA_HOME to Java 
 ## .gitignore
 
 See project root `.gitignore` for Java/Maven/IDE exclusions (target/, *.jar, .idea/, .vscode/, etc.).
+
+---
+
+## Documentation Maintenance
+
+When making code changes, update docs in the same commit. The rule:
+
+| Change type | What to update |
+|-------------|----------------|
+| New feature or behavior | Guide in `docs/guides/`, `README.md`, `AGENTS.md` |
+| New package or file | `AGENTS.md` (Project Structure), `DOCS_INDEX.md` |
+| New thing type or channel | `QUICK_START.md`, `thing-types.xml` comments |
+| Bug fix with user-visible impact | Relevant guide's Troubleshooting section |
+| Any change | `AGENTS.md` if conventions or key files changed |
+
+See `AGENTS.md` → *Documentation Maintenance Rule* for full details.
