@@ -123,6 +123,7 @@ CAN bus addresses are volatile — devices may get different addresses after a p
 - **Tests:** JUnit 5, Mockito (subclass mock maker — see `src/test/resources/mockito-extensions/`); run with `mvn clean test`
 - **Java:** 21+ only (no older language features); avoid `instanceof` pattern matching for compatibility
 - **License header:** See `LICENSE_HEADER.txt` for new files
+- **Relay faults:** `LatchingRelayHandler` logs a WARN when a relay reports a fault or doesn't stay on after ON. It must not clear faults or retry ON automatically (possible gas safety lockout)
 - **Mockito:** Global mock maker is `mock-maker-subclass` (configured in `src/test/resources/mockito-extensions/org.mockito.plugins.MockMaker`). Use injectable factories instead of `mockConstruction` for classes that create sockets or other resources.
 
 ---
