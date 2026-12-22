@@ -3,6 +3,7 @@ package org.openhab.binding.idsmyrv.internal.handler;
 import org.openhab.binding.idsmyrv.internal.IDSMyRVBindingConstants;
 import org.openhab.binding.idsmyrv.internal.device.LogicalDeviceId;
 
+import java.util.HexFormat;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -52,6 +53,17 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
      */
     private volatile long lastCommandSentMs = 0;
     private static final long COMMAND_ECHO_GRACE_MS = 2000;
+
+    private static final HexFormat STATUS_HEX = HexFormat.ofDelimiter(" ").withUpperCase();
+
+    /** True from sending ON until the first status after the grace period shows whether the relay stayed on. */
+    private volatile boolean onAwaitingCheck = false;
+    /** Whether the relay reported ON at any point since the last ON command. */
+    private volatile boolean reportedOnSinceCommand = false;
+
+    // Last reported fault condition, so a change is logged once rather than on every status broadcast
+    private boolean lastOutputDisabled = false;
+    private int lastDtcReason = 0;
 
     public LatchingRelayHandler(Thing thing) {
         super(thing);
@@ -229,6 +241,10 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
         }
         IDSMyRVBridgeHandler bridgeHandler = (IDSMyRVBridgeHandler) handler;
 
+        // This command replaces any earlier ON that was still being checked
+        onAwaitingCheck = false;
+        reportedOnSinceCommand = false;
+
         // Ensure session is open
         ensureSession(targetAddress, bridgeHandler);
 
@@ -268,6 +284,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
         // not from before the updateState() pipeline delay.
         lastCommandSentMs = System.currentTimeMillis();
         waitingForStatus = true;
+        onAwaitingCheck = command == OnOffType.ON;
 
         // Set a timeout for status update
         scheduleCommandTimeout();
@@ -334,24 +351,27 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
 
             // Ignore the device's pre-switch status echo that arrives shortly after a command.
             // The device broadcasts its current (pre-switch) state before physically switching,
-            // so we suppress updates for a short grace period after each command.
+            // so we don't let it change the switch for a short grace period after each command.
+            // The fault, position and current channels are still updated.
             long elapsed = System.currentTimeMillis() - lastCommandSentMs;
-            if (elapsed < COMMAND_ECHO_GRACE_MS) {
-                logger.debug("Ignoring STATUS echo from device {} ({}ms after last command — within {}ms grace period)",
+            boolean inGracePeriod = elapsed < COMMAND_ECHO_GRACE_MS;
+            if (inGracePeriod) {
+                logger.debug("Ignoring switch state from device {} ({}ms after last command — within {}ms grace period)",
                         cfg.address, elapsed, COMMAND_ECHO_GRACE_MS);
-                return;
             }
 
             // Update state from status message
-            updateRelayStatus(message.getData());
+            updateRelayStatus(message.getData(), inGracePeriod);
         }
     }
 
     /**
      * Update relay status from device status message.
      * Supports both Type 1 (1 byte) and Type 2 (6+ bytes) status formats.
+     *
+     * @param inGracePeriod true shortly after a command, when the reported switch state may be out of date
      */
-    private void updateRelayStatus(byte[] data) {
+    private void updateRelayStatus(byte[] data, boolean inGracePeriod) {
         if (data.length < 1) {
             logger.debug("Relay status message too short");
             return;
@@ -390,8 +410,10 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
             // Track position changes for conditional updates
             lastPosition = position; // Update tracked position
 
+            checkRelayCondition(newState, outputDisabled, dtcReason, data, inGracePeriod);
+
             // Update switch state
-            if (newState != isOn) {
+            if (!inGracePeriod && newState != isOn) {
                 isOn = newState;
                 updateState(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH, isOn ? OnOffType.ON : OnOffType.OFF);
             }
@@ -429,7 +451,7 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
             DeviceConfiguration cfg = config;
             logger.debug(
                     "Relay {} status updated (Type 2): state={} (raw={}), faulted={}, outputDisabled={}, position={}, current={}A (raw=0x{}), dtc={}",
-                    cfg != null ? cfg.address : "?", isOn ? "ON" : "OFF", rawOutputState, faulted, outputDisabled,
+                    cfg != null ? cfg.address : "?", newState ? "ON" : "OFF", rawOutputState, faulted, outputDisabled,
                     position, currentSupported ? String.format("%.2f", currentDrawAmps) : "N/A",
                     String.format("%04X", currentRaw), dtcReason);
         } else {
@@ -440,8 +462,10 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
             boolean faulted = (data[0] & 0x40) != 0;
             boolean outputDisabled = faulted; // Type 1: OutputDisabled == IsFaulted
 
+            checkRelayCondition(newState, outputDisabled, 0, data, inGracePeriod);
+
             // Update switch state
-            if (newState != isOn) {
+            if (!inGracePeriod && newState != isOn) {
                 isOn = newState;
                 updateState(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH, isOn ? OnOffType.ON : OnOffType.OFF);
             }
@@ -465,7 +489,43 @@ public class LatchingRelayHandler extends BaseIDSMyRVDeviceHandler {
 
             DeviceConfiguration cfg = config;
             logger.debug("Relay {} status updated (Type 1): state={}, faulted={}", cfg != null ? cfg.address : "?",
-                    isOn ? "ON" : "OFF", faulted);
+                    newState ? "ON" : "OFF", faulted);
+        }
+    }
+
+    /**
+     * Log why a relay isn't delivering what was asked of it: when it reports a new fault condition, and when an ON
+     * command didn't hold. This only reports. A fault can be a safety lockout (e.g. a gas appliance that failed to
+     * light), so the binding must not clear it or repeat the ON command by itself.
+     */
+    private void checkRelayCondition(boolean reportedOn, boolean outputDisabled, int dtcReason, byte[] data,
+            boolean inGracePeriod) {
+        DeviceConfiguration cfg = config;
+        Object address = cfg != null ? cfg.address : "?";
+
+        if (outputDisabled != lastOutputDisabled || dtcReason != lastDtcReason) {
+            lastOutputDisabled = outputDisabled;
+            lastDtcReason = dtcReason;
+            if (outputDisabled || dtcReason != 0) {
+                logger.warn("Relay {} reports a fault condition: state={}, outputDisabled={}, dtcReason={}, status=[{}]",
+                        address, reportedOn ? "ON" : "OFF", outputDisabled, dtcReason, STATUS_HEX.formatHex(data));
+            } else {
+                logger.info("Relay {} fault condition cleared: state={}, status=[{}]", address,
+                        reportedOn ? "ON" : "OFF", STATUS_HEX.formatHex(data));
+            }
+        }
+
+        if (reportedOn) {
+            reportedOnSinceCommand = true;
+        }
+        if (onAwaitingCheck && !inGracePeriod) {
+            onAwaitingCheck = false;
+            if (!reportedOn) {
+                logger.warn(
+                        "Relay {} did not stay on after ON command: {}, outputDisabled={}, dtcReason={}, status=[{}]",
+                        address, reportedOnSinceCommand ? "it reported ON, then OFF" : "it never reported ON",
+                        outputDisabled, dtcReason, STATUS_HEX.formatHex(data));
+            }
         }
     }
 

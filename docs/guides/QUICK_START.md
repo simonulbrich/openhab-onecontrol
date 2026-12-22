@@ -174,6 +174,20 @@ Use the main UI or a sitemap to toggle the switch and adjust brightness. The phy
 - Enable verbose logging and look for session/key errors
 - See [GATEWAY_TROUBLESHOOTING.md](GATEWAY_TROUBLESHOOTING.md)
 
+### A relay turns on, then flips back to off (e.g. the gas water heater)
+
+The binding sends the relay ON once. If the relay isn't on when the binding checks its status 2 seconds later, the switch goes back to off and `openhab.log` gets a warning with the relay's own explanation:
+
+```
+Relay 51 did not stay on after ON command: it never reported ON, outputDisabled=true, dtcReason=4660, status=[20 FF 00 00 12 34]
+```
+
+- `outputDisabled=true` means the relay has locked its output off. `dtcReason` is the device's reason code (0 = none given).
+- A `reports a fault condition` warning is logged when the relay first reports the problem, even if no command was sent.
+- The `fault`, `output_disable` and `dtc_reason` channels show the same information. Link them to items to see it in the UI and keep a history.
+
+The binding never clears a fault or repeats the ON command by itself. For a gas appliance, a fault can be a safety lockout after it failed to light, so check the appliance and the propane supply first.
+
 ### Temperature / state not updating after reboot or address change
 
 CAN bus devices may get new addresses after a power cycle. Things added from the Inbox use stable identity (MAC-based UIDs) and track address changes automatically. Things added manually by address only may stop receiving updates if the device moves to a new address. Delete the old thing and re-discover it from the Inbox to get a stable-identity thing.

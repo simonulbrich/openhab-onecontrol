@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -18,6 +22,8 @@ import org.openhab.binding.idsmyrv.internal.config.DeviceConfiguration;
 import org.openhab.binding.idsmyrv.internal.idscan.DeviceType;
 import org.openhab.binding.idsmyrv.internal.idscan.IDSMessage;
 import org.openhab.binding.idsmyrv.internal.idscan.MessageType;
+import org.openhab.binding.idsmyrv.internal.idscan.SessionManager;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
@@ -27,6 +33,7 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
+import org.openhab.core.thing.binding.ThingHandlerCallback;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 
@@ -677,7 +684,151 @@ class LatchingRelayHandlerTest {
         assertNotNull(handler);
     }
 
+    // ON commands that the relay doesn't follow
+
+    @Test
+    void testOnRefusedByDisabledRelayLogsReason() throws Exception {
+        ThingHandlerCallback callback = setUpType2Relay();
+        String log = captureLog(() -> {
+            sendCommand(OnOffType.ON);
+            handler.handleIDSMessage(type2Status(0, 0x1234, true));
+            // Within the grace period the switch stays as commanded, but the fault channels are current
+            verify(callback, never()).stateUpdated(channel(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH),
+                    OnOffType.OFF);
+            verify(callback).stateUpdated(channel(IDSMyRVBindingConstants.CHANNEL_RELAY_FAULT), OnOffType.ON);
+            verify(callback).stateUpdated(channel(IDSMyRVBindingConstants.CHANNEL_RELAY_DTC_REASON),
+                    new DecimalType(0x1234));
+
+            endGracePeriod();
+            handler.handleIDSMessage(type2Status(0, 0x1234, true));
+            handler.handleIDSMessage(type2Status(0, 0x1234, true));
+        });
+
+        verify(callback).stateUpdated(channel(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH), OnOffType.OFF);
+        assertEquals(1, count(log, "did not stay on after ON command: it never reported ON, outputDisabled=true, "
+                + "dtcReason=4660, status=[20 FF 00 00 12 34]"), log);
+        assertEquals(1, count(log, "reports a fault condition"), log);
+    }
+
+    @Test
+    void testOnCancelledDuringGracePeriodIsLogged() throws Exception {
+        setUpType2Relay();
+        String log = captureLog(() -> {
+            sendCommand(OnOffType.ON);
+            handler.handleIDSMessage(type2Status(1, 0, false));
+            endGracePeriod();
+            handler.handleIDSMessage(type2Status(0, 0, false));
+        });
+        assertEquals(1, count(log, "did not stay on after ON command: it reported ON, then OFF"), log);
+    }
+
+    @Test
+    void testOnThatHoldsLogsNoWarning() throws Exception {
+        setUpType2Relay();
+        String log = captureLog(() -> {
+            sendCommand(OnOffType.ON);
+            handler.handleIDSMessage(type2Status(0, 0, false)); // Pre-switch echo
+            endGracePeriod();
+            handler.handleIDSMessage(type2Status(1, 0, false));
+            handler.handleIDSMessage(type2Status(0, 0, false)); // Switched off elsewhere later
+        });
+        assertEquals(0, count(log, "WARN"), log);
+    }
+
+    @Test
+    void testOffAfterOnLogsNoWarning() throws Exception {
+        setUpType2Relay();
+        String log = captureLog(() -> {
+            sendCommand(OnOffType.ON);
+            sendCommand(OnOffType.OFF);
+            endGracePeriod();
+            handler.handleIDSMessage(type2Status(0, 0, false));
+        });
+        assertEquals(0, count(log, "WARN"), log);
+    }
+
+    @Test
+    void testFaultWithoutCommandIsLoggedOnceAndWhenCleared() throws Exception {
+        setUpType2Relay();
+        String log = captureLog(() -> {
+            handler.handleIDSMessage(type2Status(1, 0, false));
+            handler.handleIDSMessage(type2Status(0, 7, true));
+            handler.handleIDSMessage(type2Status(0, 7, true));
+            handler.handleIDSMessage(type2Status(0, 0, false));
+        });
+        assertEquals(1, count(log, "reports a fault condition: state=OFF, outputDisabled=true, dtcReason=7"), log);
+        assertEquals(1, count(log, "fault condition cleared"), log);
+        assertEquals(0, count(log, "did not stay on"), log);
+    }
+
     // Helper methods
+
+    @FunctionalInterface
+    private interface Action {
+        void run() throws Exception;
+    }
+
+    /** Connects the handler to a mocked bridge with an open session. */
+    private ThingHandlerCallback setUpType2Relay() throws Exception {
+        config.deviceType = DeviceType.LATCHING_RELAY_TYPE_2.getValue();
+        setField("config", config);
+
+        IDSMyRVBridgeHandler bridgeHandler = mock(IDSMyRVBridgeHandler.class);
+        lenient().when(bridgeHandler.getSourceAddress()).thenReturn(new Address(3));
+        lenient().when(bridge.getHandler()).thenReturn(bridgeHandler);
+
+        ThingUID bridgeUID = new ThingUID(IDSMyRVBindingConstants.BINDING_ID, "gateway", "test-bridge");
+        lenient().when(thing.getBridgeUID()).thenReturn(bridgeUID);
+        ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
+        lenient().when(callback.getBridge(bridgeUID)).thenReturn(bridge);
+        handler.setCallback(callback);
+
+        SessionManager session = mock(SessionManager.class);
+        lenient().when(session.getTargetAddress()).thenReturn(new Address(config.address));
+        lenient().when(session.isOpen()).thenReturn(true);
+        handler.sessionManager = session;
+        return callback;
+    }
+
+    private void sendCommand(OnOffType command) {
+        handler.handleCommand(channel(IDSMyRVBindingConstants.CHANNEL_RELAY_SWITCH), command);
+    }
+
+    private void endGracePeriod() throws Exception {
+        setField("lastCommandSentMs", System.currentTimeMillis() - 2001);
+    }
+
+    private void setField(String name, Object value) throws Exception {
+        Field field = LatchingRelayHandler.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(handler, value);
+    }
+
+    private ChannelUID channel(String id) {
+        return new ChannelUID(thing.getUID(), id);
+    }
+
+    private IDSMessage type2Status(int state, int dtcReason, boolean outputDisabled) {
+        return createStatusMessage(new Address(config.address),
+                createType2StatusPayload(state, 255, 0f, dtcReason, outputDisabled));
+    }
+
+    /** Runs the action and returns what slf4j-simple wrote to System.err. */
+    private String captureLog(Action action) throws Exception {
+        PrintStream original = System.err;
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+        try {
+            action.run();
+        } finally {
+            System.setErr(original);
+        }
+        return buffer.toString(StandardCharsets.UTF_8);
+    }
+
+    private int count(String text, String part) {
+        return text.split(java.util.regex.Pattern.quote(part), -1).length - 1;
+    }
 
     private IDSMessage createStatusMessage(Address sourceAddr, byte[] data) {
         return IDSMessage.broadcast(MessageType.DEVICE_STATUS, sourceAddr, data);
